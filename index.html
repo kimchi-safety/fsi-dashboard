@@ -1630,5 +1630,231 @@ if (!CONFIG_OK) {
   new MutationObserver(hideBtns).observe(document.body, {childList:true, subtree:true});
 })();
 </script>
+  <script>
+  /* FSI 추가기능 1: 사고 상세 이력 접기 · 복합 사고 분석 · 선택 조건 내려받기 */
+  (function(){
+    var COLORS=['#003049','#D62828','#F77F00','#FCBF49','#1D70B8','#2E7D4F','#8E5BA8','#6B7680','#B5651D','#4FB3BF','#E5989B','#A3A380'];
+    var DIMS=[
+      {k:'site',n:'사업장',h:['사업장']},{k:'gubun',n:'구분',h:['구분']},
+      {k:'dayType',n:'발생일자 유형',h:['발생일자유형','일자유형']},{k:'work',n:'작업유형',h:['작업유형']},
+      {k:'workD',n:'작업유형 상세',h:['작업유형상세']},{k:'age',n:'연령대',h:['연령']},
+      {k:'proc',n:'공정',h:['공정']},{k:'cause',n:'원인',h:['원인']},
+      {k:'year',n:'연도',date:1},{k:'month',n:'발생 월',date:1}
+    ];
+    var SKIP=['','관리','수정','삭제','편집'];
+    var sel=['site'], open=false, timer=null, lastHist=null;
+
+    var st=document.createElement('style');
+    st.textContent=
+      '[data-fsi-col="1"]>:not(.fsi-keep){display:none!important}'+
+      '.fsi-tools{display:inline-flex;gap:6px;margin-left:8px;flex-wrap:wrap;vertical-align:middle}'+
+      '.fsi-tg{padding:6px 12px;border:1px solid #003049;border-radius:999px;background:#003049;color:#fff;font-weight:700;cursor:pointer}'+
+      '.fsi-btn{padding:6px 12px;border:1px solid #F77F00;border-radius:999px;background:#fff;color:#C45F00;font-weight:700;cursor:pointer}'+
+      '#fsiMix .fsi-hd{display:flex;align-items:center;gap:8px}'+
+      '#fsiMix .fsi-tt{font-size:16px;color:#003049}'+
+      '#fsiMix .fsi-bd{background:#EAE2B7;border-radius:999px;padding:1px 8px;font-size:12px}'+
+      '#fsiMix .fsi-ds{color:#6B7680;font-size:12.5px;margin:6px 0 10px;line-height:1.6}'+
+      '#fsiMix .fsi-chips{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}'+
+      '#fsiMix .fsi-chip{padding:6px 14px;border:1px solid #E8E1C8;border-radius:999px;background:#fff;color:#1C2B36;cursor:pointer;font-weight:600}'+
+      '#fsiMix .fsi-chip.on{background:#003049;color:#fff;border-color:#003049}'+
+      '#fsiMix .fsi-chip i{font-style:normal;display:inline-block;width:18px;height:18px;line-height:18px;border-radius:50%;background:#FCBF49;color:#003049;font-size:11px;margin-right:6px;text-align:center}'+
+      '#fsiMix .fsi-sub{padding:6px 12px;border:1px dashed #6B7680;border-radius:999px;background:#fff;color:#6B7680;cursor:pointer}'+
+      '#fsiMix .fsi-st{font-size:13px;color:#6B7680;margin:4px 0 10px}'+
+      '#fsiMix .fsi-lg{display:flex;flex-wrap:wrap;gap:12px;font-size:12px;margin-bottom:8px}'+
+      '#fsiMix .fsi-lg span{display:inline-flex;align-items:center;gap:4px}'+
+      '#fsiMix .fsi-lg i{width:12px;height:12px;border-radius:3px;display:inline-block}'+
+      '#fsiMix .fsi-pn{border-top:1px solid #E8E1C8;padding:10px 0}'+
+      '#fsiMix .fsi-pt{font-weight:700;color:#003049;margin-bottom:8px}'+
+      '#fsiMix .fsi-row{display:flex;align-items:center;gap:10px;margin:6px 0}'+
+      '#fsiMix .fsi-lb{width:120px;text-align:right;font-size:13px;flex:none}'+
+      '#fsiMix .fsi-tr{flex:1;display:flex;height:22px;background:#F7F4EA;border-radius:6px;overflow:hidden}'+
+      '#fsiMix .fsi-sg{display:flex;align-items:center;justify-content:center;color:#fff;font-size:11px;font-weight:700;text-shadow:0 0 2px rgba(0,0,0,.6)}'+
+      '#fsiMix .fsi-vl{width:90px;font-size:13px;font-weight:700;flex:none}'+
+      '#fsiMix .fsi-pw{overflow-x:auto}'+
+      '#fsiMix .fsi-pv{width:100%;border-collapse:collapse;font-size:12px;margin-top:8px}'+
+      '#fsiMix .fsi-pv th{background:#003049;color:#fff;padding:5px 6px;font-weight:600;white-space:nowrap}'+
+      '#fsiMix .fsi-pv td{border-bottom:1px solid #E8E1C8;padding:4px 6px;text-align:center}'+
+      '#fsiMix .fsi-empty{color:#6B7680;font-size:13px;padding:10px 0}';
+    document.head.appendChild(st);
+
+    function norm(s){return String(s||'').replace(/[▾▼▲▴]/g,'').replace(/\s+/g,'');}
+    function esc(s){return String(s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});}
+    function dname(k){for(var i=0;i<DIMS.length;i++)if(DIMS[i].k===k)return DIMS[i].n;return k;}
+
+    function findTitle(t){
+      var all=document.querySelectorAll('h1,h2,h3,h4,h5,b,strong,span,div,p');
+      for(var i=0;i<all.length;i++){
+        var e=all[i]; if(e.closest('#fsiMix,.fsi-tools'))continue;
+        var own='';
+        for(var j=0;j<e.childNodes.length;j++){if(e.childNodes[j].nodeType===3)own+=e.childNodes[j].nodeValue;}
+        if(norm(own)===norm(t))return e;
+      }
+      return null;
+    }
+    function findCard(e){
+      var p=e.parentElement;
+      while(p&&p!==document.body){
+        var cs=getComputedStyle(p);
+        if(p.classList.contains('card')||(parseFloat(cs.borderTopLeftRadius)>=8&&parseFloat(cs.paddingTop)>=8))return p;
+        p=p.parentElement;
+      }
+      return null;
+    }
+
+    function readRows(hist){
+      if(!hist)return null;
+      var tb=hist.querySelector('table'); if(!tb)return null;
+      var ths=tb.querySelectorAll('thead th'); if(!ths.length&&tb.rows[0])ths=tb.rows[0].cells;
+      var heads=[].map.call(ths,function(th){return th.textContent.replace(/[▾▼▲▴]/g,'').replace(/\s+/g,' ').trim();});
+      var nh=heads.map(norm), idx={}, di=-1;
+      DIMS.forEach(function(d){if(d.date)return;for(var i=0;i<nh.length;i++){if(d.h.indexOf(nh[i])>-1){idx[d.k]=i;break;}}});
+      for(var i=0;i<nh.length;i++){if((nh[i].indexOf('일자')>-1||nh[i]==='발생일')&&nh[i].indexOf('유형')<0){di=i;break;}}
+      var body=tb.tBodies.length?tb.tBodies[0].rows:[].slice.call(tb.rows,1), rows=[];
+      [].forEach.call(body,function(tr){
+        if(tr.cells.length!==heads.length)return;
+        var cells=[].map.call(tr.cells,function(td){return td.textContent.replace(/\s+/g,' ').trim();});
+        var r={cells:cells};
+        DIMS.forEach(function(d){if(d.date)return;r[d.k]=(idx[d.k]!=null)?(cells[idx[d.k]]||'(빈칸)'):null;});
+        if(r.age!=null){var m=r.age.match(/\d+/);r.age=m?(Math.floor(m[0]/10)*10)+'대':'(빈칸)';}
+        if(di>-1){var m2=cells[di].match(/(\d{4})\D+(\d{1,2})/);r.year=m2?m2[1]+'년':'(빈칸)';r.month=m2?parseInt(m2[2],10)+'월':'(빈칸)';}
+        else{r.year=null;r.month=null;}
+        rows.push(r);
+      });
+      return {heads:heads,rows:rows};
+    }
+
+    function tally(list,k){var c={};list.forEach(function(r){c[r[k]]=(c[r[k]]||0)+1;});return c;}
+    function keysOf(list,k){
+      var c=tally(list,k);
+      return Object.keys(c).sort(function(a,b){
+        if(a==='(빈칸)')return 1; if(b==='(빈칸)')return -1;
+        if(k==='year'||k==='month'||k==='age')return parseInt(a,10)-parseInt(b,10);
+        return (c[b]-c[a])||a.localeCompare(b,'ko');
+      });
+    }
+
+    function renderMix(mix,d){
+      var rows=d?d.rows:[];
+      var avail=DIMS.filter(function(x){return !rows.length||rows[0][x.k]!=null;});
+      sel=sel.filter(function(k){return avail.some(function(a){return a.k===k;});});
+      var h='<div class="fsi-hd"><b class="fsi-tt">복합 사고 분석</b><span class="fsi-bd">'+rows.length+'건</span></div>'+
+        '<p class="fsi-ds">항목을 누른 순서대로 3개까지 겹쳐 봅니다. 1개는 항목별 건수, 2개는 첫째 항목별 막대를 둘째 항목 색으로 나눕니다. 3개는 첫째 항목마다 그래프를 따로 그립니다. 예: 사업장 → 연도 → 원인. 아래 사고 상세 이력의 사업장 · 원인 선택이 그대로 적용됩니다.</p><div class="fsi-chips">';
+      avail.forEach(function(a){var i=sel.indexOf(a.k);h+='<button type="button" class="fsi-chip'+(i>-1?' on':'')+'" data-k="'+a.k+'">'+(i>-1?'<i>'+(i+1)+'</i>':'')+a.n+'</button>';});
+      h+='<button type="button" class="fsi-sub" data-a="rev">순서 바꾸기 ⇄</button><button type="button" class="fsi-sub" data-a="clr">선택 지우기</button></div>';
+      if(rows.length&&rows[0].year==null)h+='<p class="fsi-st">사고 상세 이력 표에 발생일자 칸이 없어 연도 · 발생 월은 고를 수 없습니다.</p>';
+      if(!rows.length){mix.innerHTML=h+'<p class="fsi-empty">표시할 사고가 없습니다. 아래 사고 상세 이력의 사업장 · 원인 선택을 확인해 주세요.</p>';return;}
+      if(!sel.length){mix.innerHTML=h+'<p class="fsi-empty">위 항목을 하나 이상 눌러 주세요.</p>';return;}
+      var n=sel.length,pD=n===3?sel[0]:null,gD=n===3?sel[1]:sel[0],sD=n>=2?sel[n-1]:null;
+      var sKeys=sD?keysOf(rows,sD):[],col={};
+      sKeys.forEach(function(s,i){col[s]=COLORS[i%COLORS.length];});
+      var panels=pD?keysOf(rows,pD):[null],max=1;
+      panels.forEach(function(p){var sub=p===null?rows:rows.filter(function(r){return r[pD]===p;});var g=tally(sub,gD);for(var k in g)if(g[k]>max)max=g[k];});
+      h+='<p class="fsi-st"><b>'+sel.map(dname).join(' › ')+'</b> 기준 · 전체 '+rows.length+'건</p>';
+      if(sD)h+='<div class="fsi-lg">'+sKeys.map(function(s){return '<span><i style="background:'+col[s]+'"></i>'+esc(s)+'</span>';}).join('')+'</div>';
+      panels.forEach(function(p){
+        var sub=p===null?rows:rows.filter(function(r){return r[pD]===p;});
+        var gKeys=keysOf(sub,gD),g=tally(sub,gD),top=0,pv='';
+        for(var k in g)if(g[k]>top)top=g[k];
+        h+='<div class="fsi-pn">'+(p!==null?'<div class="fsi-pt">'+esc(dname(pD))+' : '+esc(p)+' · '+sub.length+'건</div>':'');
+        gKeys.forEach(function(gk){
+          var gr=sub.filter(function(r){return r[gD]===gk;}),t=gr.length,seg='';
+          if(sD){
+            var c=tally(gr,sD);
+            sKeys.forEach(function(s){if(!c[s])return;seg+='<span class="fsi-sg" style="width:'+(c[s]/max*100)+'%;background:'+col[s]+'" title="'+esc(gk+' · '+s+' : '+c[s]+'건')+'">'+(c[s]/max>=0.06?c[s]:'')+'</span>';});
+            pv+='<tr><td>'+esc(gk)+'</td>'+sKeys.map(function(s){return '<td>'+(c[s]||'-')+'</td>';}).join('')+'<td><b>'+t+'</b></td></tr>';
+          }else{
+            seg='<span class="fsi-sg" style="width:'+(t/max*100)+'%;background:'+(t===top?'#D62828':'#003049')+'"></span>';
+          }
+          h+='<div class="fsi-row"><span class="fsi-lb">'+esc(gk)+'</span><span class="fsi-tr">'+seg+'</span><span class="fsi-vl">'+t+'건 · '+Math.round(t/sub.length*100)+'%</span></div>';
+        });
+        if(sD)h+='<div class="fsi-pw"><table class="fsi-pv"><thead><tr><th>'+esc(dname(gD))+' · '+esc(dname(sD))+'</th>'+sKeys.map(function(s){return '<th>'+esc(s)+'</th>';}).join('')+'<th>합계</th></tr></thead><tbody>'+pv+'</tbody></table></div>';
+        h+='</div>';
+      });
+      mix.innerHTML=h;
+    }
+
+    function siteSelect(){
+      var ss=document.querySelectorAll('select');
+      for(var i=0;i<ss.length;i++){for(var j=0;j<ss[i].options.length;j++){if(ss[i].options[j].text.indexOf('모든 사업장')>-1)return ss[i];}}
+      return null;
+    }
+    function isMgr(){var t=document.querySelector('.top');return !!t&&/·\s*관리자/.test(t.textContent);}
+    function copyFb(t,done){
+      var ta=document.createElement('textarea');ta.value=t;ta.style.position='fixed';ta.style.opacity='0';
+      document.body.appendChild(ta);ta.select();
+      try{document.execCommand('copy');done();}catch(e){alert('복사하지 못했습니다.');}
+      ta.remove();
+    }
+    function exportRows(kind){
+      var d=readRows(lastHist);
+      if(!d||!d.rows.length){alert('받을 사고 이력이 없습니다.');return;}
+      var s=siteSelect(),site=s?s.options[s.selectedIndex].text:'모든 사업장';
+      if(!isMgr()&&site.indexOf('모든')>-1){alert('사업장을 하나 고른 뒤 받아 주세요.\n모든 사업장을 한 번에 받는 것은 관리자만 할 수 있습니다.');if(s)s.focus();return;}
+      var keep=[];d.heads.forEach(function(h,i){if(SKIP.indexOf(norm(h))<0)keep.push(i);});
+      var data=[keep.map(function(i){return d.heads[i];})].concat(d.rows.map(function(r){return keep.map(function(i){return r.cells[i];});}));
+      var tag=site.indexOf('모든')>-1?'전체':site, dt=new Date();
+      var ymd=dt.getFullYear()+('0'+(dt.getMonth()+1)).slice(-2)+('0'+dt.getDate()).slice(-2);
+      if(kind==='csv'){
+        var csv='\ufeff'+data.map(function(r){return r.map(function(v){return '"'+String(v).replace(/"/g,'""')+'"';}).join(',');}).join('\r\n');
+        var a=document.createElement('a');
+        a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));
+        a.download='사고이력_'+tag+'_'+ymd+'.csv';
+        document.body.appendChild(a);a.click();
+        setTimeout(function(){URL.revokeObjectURL(a.href);a.remove();},1000);
+      }else{
+        var tsv=data.map(function(r){return r.map(function(v){return String(v).replace(/[\t\r\n]+/g,' ');}).join('\t');}).join('\n');
+        var done=function(){alert(tag+' '+(data.length-1)+'건을 복사했습니다. 엑셀에 붙여 넣으세요.');};
+        if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(tsv).then(done,function(){copyFb(tsv,done);});}
+        else copyFb(tsv,done);
+      }
+    }
+
+    function apply(){
+      var ht=findTitle('사고 상세 이력');if(!ht)return;
+      var hist=findCard(ht);if(!hist)return;lastHist=hist;
+      var row=ht;while(row.parentElement&&row.parentElement!==hist)row=row.parentElement;
+      row.classList.add('fsi-keep');
+      [].forEach.call(hist.children,function(c){if(c.querySelector&&c.querySelector('select')&&!c.querySelector('table'))c.classList.add('fsi-keep');});
+      hist.setAttribute('data-fsi-col',open?'0':'1');
+      var tools=hist.querySelector('.fsi-tools');
+      if(!tools){
+        tools=document.createElement('span');tools.className='fsi-tools';
+        tools.innerHTML='<button type="button" class="fsi-tg" data-a="tg"></button><button type="button" class="fsi-btn" data-a="csv">선택 조건으로 엑셀(CSV) 받기</button><button type="button" class="fsi-btn" data-a="copy">선택 조건 표 복사</button>';
+        row.appendChild(tools);
+        tools.onclick=function(e){var b=e.target.closest('button');if(!b)return;var a=b.getAttribute('data-a');if(a==='tg'){open=!open;apply();}else exportRows(a);};
+      }
+      tools.querySelector('.fsi-tg').textContent=open?'이력 접기 ▴':'이력 펼치기 ▾';
+      var ot=findTitle('항목별 사고 분석');
+      if(ot){var oc=findCard(ot);if(oc&&oc!==hist&&!oc.contains(hist))oc.style.display='none';}
+      var mix=document.getElementById('fsiMix');
+      if(!mix){
+        mix=document.createElement('div');mix.id='fsiMix';
+        mix.onclick=function(e){
+          var b=e.target.closest('button');if(!b)return;
+          var k=b.getAttribute('data-k'),a=b.getAttribute('data-a');
+          if(k){var i=sel.indexOf(k);if(i>-1)sel.splice(i,1);else{if(sel.length>=3){alert('3개까지 고를 수 있습니다. 고른 항목을 다시 눌러 빼 주세요.');return;}sel.push(k);}}
+          else if(a==='rev')sel.reverse();
+          else if(a==='clr')sel=[];
+          renderMix(mix,readRows(lastHist));
+        };
+      }
+      mix.className=hist.className;
+      if(mix.nextElementSibling!==hist)hist.parentNode.insertBefore(mix,hist);
+      renderMix(mix,readRows(hist));
+    }
+
+    function ours(nd){return nd.nodeType===1&&(nd.id==='fsiMix'||nd.classList.contains('fsi-tools')||!!(nd.closest&&nd.closest('#fsiMix,.fsi-tools')));}
+    new MutationObserver(function(ms){
+      for(var i=0;i<ms.length;i++){
+        var m=ms[i],t=m.target.nodeType===3?m.target.parentElement:m.target;
+        if(t&&t.closest&&t.closest('#fsiMix,.fsi-tools'))continue;
+        var all=[].slice.call(m.addedNodes).concat([].slice.call(m.removedNodes));
+        if(all.length&&all.every(ours))continue;
+        clearTimeout(timer);timer=setTimeout(apply,200);return;
+      }
+    }).observe(document.body,{childList:true,subtree:true,characterData:true});
+    setTimeout(apply,500);
+  })();
+</script>
 </body>
 </html>
