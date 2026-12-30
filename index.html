@@ -596,14 +596,14 @@ setTimeout(function(){if(window.__fsiStarted)return;var b=document.getElementByI
    ===================================================================== */
 const FIREBASE_CONFIG = {
   apiKey: "AIzaSyAkbXcSz6uGogMsBY28uWAptxJX3m3E-Z0",
-  authDomain: "",
+  authDomain: "kimchi-safety-fsi-dashboard.firebaseapp.com",
   projectId: "kimchi-safety-fsi-dashboard",
-  storageBucket: "",
-  messagingSenderId: "",
+  storageBucket: "kimchi-safety-fsi-dashboard.firebasestorage.app",
+  messagingSenderId: "319139688872",
   appId: "1:319139688872:web:d0d8560c6431d128042d9d"
 };
 /* 최초 관리자(안제용 님) 이메일. firestore.rules 안의 이메일과 똑같이 적습니다. */
-const ADMIN_EMAIL = "";
+const ADMIN_EMAIL = "bluewave@daesang.com";
 
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js';
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, sendPasswordResetEmail } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js';
